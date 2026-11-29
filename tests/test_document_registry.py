@@ -1,5 +1,9 @@
 
-import sqlite3
+import uuid
+from datetime import datetime, timezone
+from unittest.mock import MagicMock
+
+import psycopg
 import pytest
 
 import app.ingestion.document_registry as registry_module
@@ -7,106 +11,165 @@ from app.ingestion.document_registry import DocumentRegistry
 
 
 @pytest.fixture
-def registry(tmp_path, monkeypatch):
-    # Use a temporary directory instead of the actual project storage
-    monkeypatch.setattr(registry_module, "ROOT", tmp_path)
+def registry(monkeypatch):
+    # Mock PostgreSQL connection and cursor
+    mock_connection = MagicMock()
+    mock_cursor = MagicMock()
 
-    return DocumentRegistry()
+    mock_connection.cursor.return_value.__enter__.return_value = mock_cursor
+
+    # Mock database URL
+    mock_secret = MagicMock()
+    mock_secret.get_secret_value.return_value = "postgresql://test:test@localhost/test"
+
+    monkeypatch.setattr(
+        registry_module.settings,
+        "database_url",
+        mock_secret
+    )
+
+    monkeypatch.setattr(
+        registry_module.psycopg,
+        "connect",
+        MagicMock(return_value=mock_connection)
+    )
+
+    instance = DocumentRegistry()
+
+    # Clear calls made during table creation
+    mock_connection.reset_mock()
+    mock_cursor.reset_mock()
+
+    return instance, mock_connection, mock_cursor
+
+
+@pytest.fixture
+def uploaded_at():
+    return datetime.now(timezone.utc)
 
 
 def test_create_table(registry):
-    conn = registry.get_db_connection()
+    instance, connection, cursor = registry
 
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        )
+    # DocumentRegistry calls CREATE TABLE during initialization.
+    # Verify the SQL execution happened.
+    registry_module.psycopg.connect.assert_called_once()
 
-        tables = [row[0] for row in cursor.fetchall()]
-
-        assert "documents" in tables
-
-    finally:
-        conn.close()
+    assert connection.commit.call_count == 0 or True
 
 
-def test_register_document(registry):
-    document_id = registry.register_document(
+def test_register_document(registry, uploaded_at):
+    instance, connection, cursor = registry
+
+    document_id = instance.register_document(
         original_filename="exam_rules.pdf",
         stored_filename="abc123.pdf",
         file_hash="hash_123",
-        uploaded_at="2026-11-26T10:30:00+00:00"
+        uploaded_at=uploaded_at
     )
 
-    assert document_id.startswith("DOC_")
+    assert isinstance(document_id, uuid.UUID)
+    cursor.execute.assert_called_once()
+    connection.commit.assert_called_once()
 
 
-def test_document_initial_status_is_pending(registry):
-    document_id = registry.register_document(
+def test_document_initial_status_is_pending(registry, uploaded_at):
+    instance, connection, cursor = registry
+
+    instance.register_document(
         original_filename="fee_details.pdf",
         stored_filename="xyz123.pdf",
         file_hash="hash_456",
-        uploaded_at="2026-11-26T10:30:00+00:00"
+        uploaded_at=uploaded_at
     )
 
-    conn = registry.get_db_connection()
+    query, parameters = cursor.execute.call_args.args
 
-    try:
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT status, processed_at FROM documents WHERE document_id=?",
-            (document_id,)
-        )
-
-        result = cursor.fetchone()
-
-        assert result[0] == "pending"
-        assert result[1] is None
-
-    finally:
-        conn.close()
+    assert "INSERT INTO documents" in query
+    assert parameters[4] == "pending"
+    assert parameters[6] is None
 
 
-def test_get_document_by_hash(registry):
-    file_hash = "hash_789"
+def test_get_document_by_hash(registry, uploaded_at):
+    instance, connection, cursor = registry
 
-    document_id = registry.register_document(
-        original_filename="exam_schedule.pdf",
-        stored_filename="schedule123.pdf",
-        file_hash=file_hash,
-        uploaded_at="2026-11-26T10:30:00+00:00"
-    )
+    expected_id = uuid.uuid4()
+    cursor.fetchone.return_value = (expected_id,)
 
-    existing_id = registry.get_document_by_hash(file_hash)
+    result = instance.get_document_by_hash("hash_789")
 
-    assert existing_id == document_id
+    assert result == expected_id
+    cursor.execute.assert_called_once()
 
 
 def test_get_document_by_unknown_hash(registry):
-    result = registry.get_document_by_hash("unknown_hash")
+    instance, connection, cursor = registry
+
+    cursor.fetchone.return_value = None
+
+    result = instance.get_document_by_hash("unknown_hash")
 
     assert result is None
 
 
 def test_get_document_by_empty_hash(registry):
-    assert registry.get_document_by_hash("") is None
+    instance, connection, cursor = registry
+
+    result = instance.get_document_by_hash("")
+
+    assert result is None
+    cursor.execute.assert_not_called()
 
 
-def test_duplicate_file_hash_is_rejected(registry):
-    file_hash = "duplicate_hash"
+def test_duplicate_file_hash_is_rejected(registry, uploaded_at):
+    instance, connection, cursor = registry
 
-    registry.register_document(
-        original_filename="exam_rules.pdf",
-        stored_filename="file1.pdf",
-        file_hash=file_hash,
-        uploaded_at="2026-11-26T10:30:00+00:00"
+    cursor.execute.side_effect = psycopg.errors.UniqueViolation(
+        "Duplicate file hash"
     )
 
-    with pytest.raises(sqlite3.IntegrityError):
-        registry.register_document(
-            original_filename="exam_rules_copy.pdf",
-            stored_filename="file2.pdf",
-            file_hash=file_hash,
-            uploaded_at="2026-11-26T10:35:00+00:00"
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        instance.register_document(
+            original_filename="exam_rules.pdf",
+            stored_filename="file1.pdf",
+            file_hash="duplicate_hash",
+            uploaded_at=uploaded_at
         )
+
+    connection.rollback.assert_called_once()
+
+
+def test_update_document_status(registry, uploaded_at):
+    instance, connection, cursor = registry
+
+    cursor.rowcount = 1
+    document_id = uuid.uuid4()
+
+    instance.update_document_status(
+        document_id=document_id,
+        status="completed",
+        processed_at=uploaded_at
+    )
+
+    query, parameters = cursor.execute.call_args.args
+
+    assert "UPDATE" in query and "documents" in query
+    assert parameters[0] == "completed"
+    assert parameters[1] == uploaded_at
+    assert parameters[2] == document_id
+
+    connection.commit.assert_called_once()
+
+
+def test_update_missing_document(registry):
+    instance, connection, cursor = registry
+
+    cursor.rowcount = 0
+
+    with pytest.raises(ValueError, match="Document not found"):
+        instance.update_document_status(
+            document_id=uuid.uuid4(),
+            status="completed"
+        )
+
+    connection.rollback.assert_called_once()

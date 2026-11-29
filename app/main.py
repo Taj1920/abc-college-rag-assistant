@@ -193,7 +193,7 @@ async def upload_document(background_tasks:BackgroundTasks,
             status_code=409,
             detail={
                 "message":"The document has already been uploaded.",
-                "document_id":existing_document_id
+                "document_id":str(existing_document_id)
             }
         )
 
@@ -210,7 +210,7 @@ async def upload_document(background_tasks:BackgroundTasks,
         logger.info(f"File {uploaded_file.filename} uploaded successfully!")
 
         #Registering new document
-        uploaded_at = datetime.now(timezone.utc).isoformat()
+        uploaded_at = datetime.now(timezone.utc)
         document_id = registry.register_document(original_filename=uploaded_file.filename,
                                    stored_filename=unique_filename,
                                    file_hash=file_hash,
