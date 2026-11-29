@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 from datetime import datetime,timezone
 from app.ingestion.loader import DataLoader
@@ -84,7 +85,7 @@ class IngestionService:
             logger.exception("Document ingestion pipeline failed.")
             raise
 
-    def ingest_file(self,file_path:Path,document_id:str)->dict:
+    def ingest_file(self,file_path:Path,document_id:uuid.UUID)->dict:
         try:
             logger.info(f"Starting ingestion for document: {document_id}")
 
@@ -124,7 +125,7 @@ class IngestionService:
             indexed_ids = self.vector_store.add_documents(chunks)
 
             #update doc-registry after successfull ingestion
-            processed_at = datetime.now(timezone.utc).isoformat()
+            processed_at = datetime.now(timezone.utc)
 
             self.registry.update_document_status(document_id=document_id,
                                                  status="completed",

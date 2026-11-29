@@ -51,7 +51,7 @@ class RAGService:
                 ])
         logger.info("RAG services initialized successfully!")
         
-    def build_prompt(self,documents:list[Document],question:str)->str:
+    def build_prompt(self,documents:list[Document],question:str):
         if not question or not question.strip():
             raise ValueError("Question cannot be empty!")
 

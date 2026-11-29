@@ -68,10 +68,7 @@ class VectorStore:
                 add_kwargs["namespace"] = namespace
 
             stored_ids = self.pinecone_store.add_documents(**add_kwargs)
-            # stored_ids = self.pinecone_store.add_documents(
-            #     documents=docs,
-            #     ids=ids
-            # )
+
             logger.info(f"successfully added {len(stored_ids)} documents to vector store")
             return stored_ids
         except Exception:

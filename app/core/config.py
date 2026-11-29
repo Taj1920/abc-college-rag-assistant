@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -18,8 +16,10 @@ class Settings(BaseSettings):
 
     # Vector database settings
     pinecone_api_key: SecretStr | None = None
-    pinecone_index_name : str = "smartcampus_assistant"
+    pinecone_index_name : str = "smartcampus-assistant"
 
+    #supabase-postgre
+    database_url: SecretStr | None = None
     #cross- encoder
     cross_encoder_model: str = "cross-encoder/ms-marco-MiniLM-L6-v2"
 

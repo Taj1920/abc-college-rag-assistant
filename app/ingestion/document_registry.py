@@ -1,47 +1,47 @@
-import sqlite3
+import psycopg
 import uuid
-from pathlib import Path
+from datetime import datetime
+from app.core.config import settings
 from app.core.logger import get_logger
 
 
 #logger
 logger = get_logger(__name__)
-#path
-ROOT = Path(__file__).resolve().parents[2]
 
 class DocumentRegistry:
     def __init__(self):
-        self.db_path = ROOT / "storage" / "document_registry.db"
-        self.db_path.parent.mkdir(parents=True,exist_ok=True)
+        if not settings.database_url:
+            raise ValueError("DATABASE_URL is not confifured.")
+        self.connection_str  = settings.database_url.get_secret_value()
         self.create_table()
 
 
     def get_db_connection(self):
         try:
-            conn=sqlite3.connect(self.db_path)
+            conn=psycopg.connect(self.connection_str)
             return conn
         except Exception:
-            logger.exception("Failed to connect Document registry DB.")
+            logger.exception("Failed to connect to supabase postgresql.")
             raise
 
     def create_table(self):
         query = """
                 CREATE TABLE IF NOT EXISTS documents (
-                    document_id TEXT PRIMARY KEY,
+                    document_id UUID PRIMARY KEY,
                     original_filename TEXT NOT NULL,
                     stored_filename TEXT NOT NULL,
-                    file_hash TEXT NOT NULL UNIQUE,
-                    status TEXT NOT NULL,
-                    uploaded_at TEXT NOT NULL,
-                    processed_at TEXT
+                    file_hash VARCHAR(64) NOT NULL UNIQUE,
+                    status VARCHAR(20) NOT NULL,
+                    uploaded_at TIMESTAMPTZ NOT NULL,
+                    processed_at TIMESTAMPTZ
                 );
                 """
         conn = None
         try:
-            conn=sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
-            cursor.execute(query)
-            conn.commit()
+            conn=self.get_db_connection()
+            with conn.cursor() as cursor:  
+                cursor.execute(query)
+                conn.commit()
             logger.info("Document registry initialized successfully!")
         except Exception:
             logger.exception("Failed to initialize Document registry.")
@@ -55,16 +55,17 @@ class DocumentRegistry:
             logger.warning("File hash should not be empty")
             return None
 
-        query = "SELECT document_id FROM documents WHERE file_hash=?"
+        query = "SELECT document_id FROM documents WHERE file_hash=%s"
         conn = None
         try:
             conn = self.get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute(query,(file_hash,))
-            result =  cursor.fetchone()
+            with conn.cursor() as cursor:
+                cursor.execute(query,(file_hash,))
+                result =  cursor.fetchone()
+
             return result[0] if result else None
         
-        except sqlite3.Error:
+        except Exception:
             logger.exception("Failed to retrieve document from registry.")
             raise
 
@@ -75,47 +76,49 @@ class DocumentRegistry:
     
     def register_document(self,original_filename:str,
                           stored_filename:str,file_hash:str,
-                          uploaded_at:str,processed_at:str | None=None):
-        document_id = f"DOC_{uuid.uuid4()}"
+                          uploaded_at:datetime,processed_at:datetime | None=None):
+        document_id = uuid.uuid4()
         status = "pending"
         query = """
                 INSERT INTO documents(document_id,original_filename,
                           stored_filename,file_hash,status,
-                          uploaded_at,processed_at) VALUES(?,?,?,?,?,?,?)
+                          uploaded_at,processed_at) VALUES(%s,%s,%s,%s,%s,%s,%s)
                 """
         conn = None
         try:
             conn = self.get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute(query,(document_id,original_filename,
-                          stored_filename,file_hash,status,
-                          uploaded_at,processed_at))
-            conn.commit()
+            with conn.cursor() as cursor:
+                cursor.execute(query,(document_id,original_filename,
+                            stored_filename,file_hash,status,
+                            uploaded_at,processed_at))
+                conn.commit()
             logger.info(f"Document inserted successfully!: {document_id}")
             return document_id
         except Exception:
+            if conn is not None:
+                conn.rollback()
             logger.exception("Document insertion failed")
             raise
         finally:
             if conn is not None:
                 conn.close()
 
-    def update_document_status(self,document_id:str,status:str,processed_at:str | None=None):
+    def update_document_status(self,document_id:uuid.UUID,status:str,processed_at:datetime | None=None):
         query="""
             UPDATE  documents
-            SET status = ?,processed_at=? 
-            WHERE document_id=? 
+            SET status = %s,processed_at=%s 
+            WHERE document_id=%s 
             """
         
         conn = None
         try:
             conn = self.get_db_connection()
-            cursor = conn.cursor()
-            cursor.execute(query,(status,processed_at,document_id))
+            with conn.cursor() as cursor:
+                cursor.execute(query,(status,processed_at,document_id))
             
-            #check document exists
-            if cursor.rowcount==0:
-                raise ValueError(f"Document not found: {document_id}")
+                #check document exists
+                if cursor.rowcount==0:
+                    raise ValueError(f"Document not found: {document_id}")
             
             conn.commit()
             logger.info(f"Document :{document_id}. status updated")

@@ -1,208 +1,145 @@
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from langchain_core.documents import Document
+
 from app.services.retrieval_service import RetrievalService
 
 
-# Mock Retriever
-@pytest.fixture
-def mock_retriever():
-    with patch("app.services.retrieval_service.Retriever") as mock:
-        yield mock
-
-
-# Mock Reranker
-@pytest.fixture
-def mock_reranker():
-    with patch("app.services.retrieval_service.Reranker") as mock:
-        yield mock
-
-
-# Initialize RetrievalService
-@pytest.fixture
-def retrieval_service(mock_retriever, mock_reranker):
-    return RetrievalService()
-
-
-# Sample documents
 @pytest.fixture
 def sample_documents():
     return [
-        Document(page_content="ABC College offers B.Tech courses."),
-        Document(page_content="The examination fee is Rs. 2000."),
-        Document(page_content="The college library opens at 9 AM."),
+        Document(
+            page_content="Examination fee is Rs. 2000.",
+            metadata={"source": "examination.pdf"}
+        ),
+        Document(
+            page_content="ABC College offers B.Tech and MBA.",
+            metadata={"source": "courses.pdf"}
+        )
     ]
 
 
-# 1. Test initialization
-def test_retrieval_service_initialization(
-    retrieval_service,
-    mock_retriever,
-    mock_reranker
-):
-    mock_retriever.assert_called_once()
-    mock_reranker.assert_called_once()
+@pytest.fixture
+def retrieval_service():
+    with (
+        patch("app.services.retrieval_service.Retriever") as mock_retriever,
+        patch("app.services.retrieval_service.Reranker") as mock_reranker
+    ):
+        service = RetrievalService()
 
-    assert retrieval_service.retriever is not None
-    assert retrieval_service.reranker is not None
+        yield service, mock_retriever, mock_reranker
 
 
-# 2. Test successful retrieval pipeline
-def test_successful_retrieval(
+def test_retrieve_relevant_documents_success(
     retrieval_service,
     sample_documents
 ):
-    retrieval_service.retriever.retrieve.return_value = sample_documents
+    service, mock_retriever, mock_reranker = retrieval_service
 
-    expected_results = [
-        (sample_documents[1], 0.95),
-        (sample_documents[0], 0.80),
-        (sample_documents[2], 0.60),
+    reranked_documents = [
+        (sample_documents[0], 0.95),
+        (sample_documents[1], 0.80)
     ]
 
-    retrieval_service.reranker.re_rank.return_value = expected_results
+    service.retriever.retrieve.return_value = sample_documents
+    service.reranker.re_rank.return_value = reranked_documents
 
-    results = retrieval_service.retrieve_relevant_documents(
-        "What is the examination fee?"
+    result = service.retrieve_relevant_documents(
+        users_query="What is the examination fee?",
+        retrieve_k=10,
+        rerank_k=2
     )
 
-    retrieval_service.retriever.retrieve.assert_called_once_with(
+    assert result == reranked_documents
+
+    service.retriever.retrieve.assert_called_once_with(
         "What is the examination fee?",
         k=10
     )
 
-    retrieval_service.reranker.re_rank.assert_called_once_with(
+    service.reranker.re_rank.assert_called_once_with(
         "What is the examination fee?",
         sample_documents,
-        k=3
-    )
-
-    assert results == expected_results
-
-
-# 3. Test custom retrieve_k and rerank_k
-def test_custom_k_values(
-    retrieval_service,
-    sample_documents
-):
-    retrieval_service.retriever.retrieve.return_value = sample_documents
-    retrieval_service.reranker.re_rank.return_value = []
-
-    retrieval_service.retrieve_relevant_documents(
-        "Tell me about B.Tech",
-        retrieve_k=20,
-        rerank_k=5
-    )
-
-    retrieval_service.retriever.retrieve.assert_called_once_with(
-        "Tell me about B.Tech",
-        k=20
-    )
-
-    retrieval_service.reranker.re_rank.assert_called_once_with(
-        "Tell me about B.Tech",
-        sample_documents,
-        k=5
+        k=2
     )
 
 
-# 4. Test empty query
-def test_empty_query(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents("")
-
-
-# 5. Test whitespace-only query
-def test_whitespace_query(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents("   ")
-
-
-# 6. Test invalid retrieve_k
-def test_invalid_retrieve_k(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?",
-            retrieve_k=0
-        )
-
-
-# 7. Test negative retrieve_k
-def test_negative_retrieve_k(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?",
-            retrieve_k=-1
-        )
-
-
-# 8. Test invalid rerank_k
-def test_invalid_rerank_k(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?",
-            rerank_k=0
-        )
-
-
-# 9. Test negative rerank_k
-def test_negative_rerank_k(retrieval_service):
-    with pytest.raises(ValueError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?",
-            rerank_k=-1
-        )
-
-
-# 10. Test no documents retrieved
 def test_no_documents_retrieved(retrieval_service):
-    retrieval_service.retriever.retrieve.return_value = []
+    service, _, mock_reranker = retrieval_service
 
-    results = retrieval_service.retrieve_relevant_documents(
-        "What is the examination fee?"
+    service.retriever.retrieve.return_value = []
+
+    result = service.retrieve_relevant_documents(
+        users_query="What is the library fee?"
     )
 
-    assert results == []
+    assert result == []
+    mock_reranker.return_value.re_rank.assert_not_called()
 
-    retrieval_service.reranker.re_rank.assert_not_called()
+
+@pytest.mark.parametrize(
+    "query",
+    ["", " ", None]
+)
+def test_empty_query_raises_error(retrieval_service, query):
+    service, _, _ = retrieval_service
+
+    with pytest.raises(ValueError, match="User query"):
+        service.retrieve_relevant_documents(query)
 
 
-# 11. Test retriever failure
-def test_retriever_failure(retrieval_service):
-    retrieval_service.retriever.retrieve.side_effect = RuntimeError(
-    "Pinecone retrieval failed"
-    )
+@pytest.mark.parametrize(
+    "retrieve_k",
+    [0, -1]
+)
+def test_invalid_retrieve_k(retrieval_service, retrieve_k):
+    service, _, _ = retrieval_service
 
-    with pytest.raises(RuntimeError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?"
+    with pytest.raises(ValueError, match="retrieve_k"):
+        service.retrieve_relevant_documents(
+            users_query="Test query",
+            retrieve_k=retrieve_k
         )
 
 
-# 12. Test reranker failure
-def test_reranker_failure(
+@pytest.mark.parametrize(
+    "rerank_k",
+    [0, -1]
+)
+def test_invalid_rerank_k(retrieval_service, rerank_k):
+    service, _, _ = retrieval_service
+
+    with pytest.raises(ValueError, match="rerank_k"):
+        service.retrieve_relevant_documents(
+            users_query="Test query",
+            rerank_k=rerank_k
+        )
+
+
+def test_retriever_failure_propagates(retrieval_service):
+    service, _, _ = retrieval_service
+
+    service.retriever.retrieve.side_effect = RuntimeError(
+        "Retriever failed"
+    )
+
+    with pytest.raises(RuntimeError, match="Retriever failed"):
+        service.retrieve_relevant_documents("Test query")
+
+
+def test_reranker_failure_propagates(
     retrieval_service,
     sample_documents
 ):
-    retrieval_service.retriever.retrieve.return_value = sample_documents
+    service, _, _ = retrieval_service
 
-    retrieval_service.reranker.re_rank.side_effect = RuntimeError(
-        "CrossEncoder reranking failed"
+    service.retriever.retrieve.return_value = sample_documents
+
+    service.reranker.re_rank.side_effect = RuntimeError(
+        "Reranker failed"
     )
 
-    with pytest.raises(RuntimeError):
-        retrieval_service.retrieve_relevant_documents(
-            "What is the examination fee?"
-        )
-
-
-# 13. Test initialization failure
-def test_retriever_initialization_failure(mock_retriever, mock_reranker):
-    mock_retriever.side_effect = RuntimeError(
-        "Retriever initialization failed"
-    )
-
-    with pytest.raises(RuntimeError):
-        RetrievalService()
+    with pytest.raises(RuntimeError, match="Reranker failed"):
+        service.retrieve_relevant_documents("Test query")

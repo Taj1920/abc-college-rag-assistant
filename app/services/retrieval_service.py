@@ -23,7 +23,7 @@ class RetrievalService:
         if not users_query or not users_query.strip():
             raise ValueError("User query cannot be empty!")
         if retrieve_k<=0:
-            raise ValueError("retrive_k must be greater than zero!")
+            raise ValueError("retrieve_k must be greater than zero!")
         if rerank_k<=0:
             raise ValueError("rerank_k must  be greater than zero!")
 
