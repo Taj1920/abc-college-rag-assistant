@@ -32,58 +32,6 @@ class IngestionService:
             logger.exception("Failed initializing ingestion service")
             raise
 
-    def ingest_documents(self)->dict:
-        try:
-            #load all documents
-            documents = self.loader.load_all_documents()
-            if not documents:
-                logger.warning("No documents found for ingestion!")
-                return {
-                    "documents_loaded": 0,
-                    "documents_cleaned": 0,
-                    "chunks_created": 0,
-                    "chunks_indexed": 0
-                }
-            #clean documents
-            cleaned_docs = self.cleaner.clean_documents(documents)
-            if not cleaned_docs:
-                logger.warning("No documents available for cleaning.")
-                return {
-                    "documents_loaded": len(documents),
-                    "documents_cleaned": 0,
-                    "chunks_created": 0,
-                    "chunks_indexed": 0
-                }
-
-            #save cleaned documents
-            self.storage.save_documents(cleaned_docs)
-
-            #create chunks
-            chunks = self.chunker.chunk_documents(cleaned_docs)
-
-            if not chunks:
-                logger.warning("No chunks created")
-                return {
-                    "documents_loaded": len(documents),
-                    "documents_cleaned": len(cleaned_docs),
-                    "chunks_created": 0,
-                    "chunks_indexed": 0
-                }
-            #index chunks
-            indexed_ids = self.vector_store.add_documents(chunks)
-
-            logger.info("Document ingestion completed successfully!")
-
-            return {
-                "documents_loaded": len(documents),
-                "documents_cleaned": len(cleaned_docs),
-                "chunks_created": len(chunks),
-                "chunks_indexed": len(indexed_ids)
-            }
-
-        except Exception:
-            logger.exception("Document ingestion pipeline failed.")
-            raise
 
     def ingest_file(self,file_path:Path,document_id:uuid.UUID)->dict:
         try:

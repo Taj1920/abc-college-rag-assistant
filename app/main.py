@@ -8,7 +8,6 @@ from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request,Depends,UploadFile,File,BackgroundTasks
 from app.core.config import settings
 from app.schemas.chat import ChatRequest,ChatResponse
-from app.schemas.ingest import IngestResponse
 from app.services.rag_service import RAGService
 from app.services.ingestion_service import IngestionService
 from app.ingestion.document_registry import DocumentRegistry
@@ -145,18 +144,6 @@ async def chat(request: ChatRequest,
         rag_semaphore.release()
 
 
-#----Bulk ingestion  api (triggers bulk upload from data/raw/)----
-@app.post("/api/v1/documents/ingest",response_model=IngestResponse)
-def ingest_documents(ingestion_service:IngestionService = Depends(get_ingestion_service)):
-    try:
-        response = ingestion_service.ingest_documents()
-        return response
-    except Exception:
-        logger.exception("Document ingestion API failed")
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to run ingestion pipeline."
-        )
 
 #---file upload api (upload a file and ingestion triggers in the background for that file)---
 @app.post("/api/v1/documents/upload",status_code=202)
