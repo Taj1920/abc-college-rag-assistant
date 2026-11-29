@@ -1,76 +1,95 @@
 # SmartCampus Assistant
 
-SmartCampus Assistant is a Retrieval-Augmented Generation (RAG) application that answers student questions using information extracted from college documents. It is being developed as a modular Python backend with FastAPI, LangChain, Hugging Face embeddings, ChromaDB, a Cross-Encoder reranker, and an LLM accessed through OpenRouter.
+SmartCampus Assistant is a Retrieval-Augmented Generation (RAG) application for answering student questions using information from college documents. Administrators can upload a document through the API; the backend extracts and processes its content, indexes chunks in Pinecone, and records document-processing metadata in Supabase. Students can then ask questions and receive answers grounded in the retrieved context.
 
 > **Demo-data notice:** ABC College and all college information used in this project are fictional sample data. They must not be treated as official information about a real institution.
 
 ## Project status
 
-The project is under active development. The current backend supports document ingestion, vector indexing, retrieval, reranking, LLM-based answer generation, and initial REST APIs.
+The backend currently supports single-document upload with background ingestion, document registry tracking, vector indexing, semantic retrieval, reranking, and LLM-based answer generation.
 
 ### Implemented
 
-- FastAPI application with a lifespan-managed initialization of the RAG and ingestion services.
+- FastAPI application with lifespan-managed initialization of application services.
 - Health-check endpoint.
-- Document discovery from `data/raw/` using Docling-supported file extensions.
-- Document extraction with Docling using Markdown export.
-- Exact duplicate-document detection using SHA-256 hashes of whitespace-normalized extracted content.
+- Single-file document upload through `POST /api/v1/documents/upload`.
+- File-extension and empty-file validation.
+- SHA-256 file hashing and duplicate-upload detection using Supabase PostgreSQL.
+- Document registry records with document ID, original/stored filename, file hash, status, upload timestamp, and processing timestamp.
+- Background ingestion after a successful upload.
+- Document extraction using Docling with Markdown export.
 - Text cleaning while preserving document metadata.
-- Persistence of cleaned documents as JSON Lines (JSONL).
-- Recursive character-based chunking with configurable chunk size and overlap.
+- Storage of cleaned document content as JSON Lines (JSONL).
+- Recursive character text chunking with configurable chunk size and overlap.
 - Hugging Face Sentence Transformers embeddings.
-- Persistent ChromaDB vector storage.
-- Deterministic chunk IDs based on source path and normalized chunk content.
-- Semantic similarity retrieval from ChromaDB.
-- Cross-Encoder reranking of retrieved documents.
+- Pinecone vector indexing with deterministic chunk IDs.
+- Semantic similarity retrieval from Pinecone.
+- Cross-Encoder reranking of retrieved chunks.
 - Context-grounded prompt construction and LLM response generation.
-- OpenRouter integration through LangChain's `ChatOpenAI` interface, currently configured for GPT-4o mini.
-- Ingestion and retrieval service layers.
-- Pydantic request and response schemas for the chat and ingestion APIs.
-- Unit tests, API tests, ChromaDB integration testing, and a RAG pipeline integration test.
-- A Locust user scenario for initial API load testing.
+- OpenRouter integration through LangChain's `ChatOpenAI` interface.
+- Source information returned with generated answers.
+- Unit tests, API tests, and an integration test covering upload through Pinecone retrieval.
+- A Locust scenario for initial API load testing.
 
-### Planned / in progress
+### Not currently included
 
-- Document upload API and automatic ingestion after upload.
-- Incremental processing of only new or modified documents.
-- Document deletion and removal of obsolete vectors.
-- Ingestion job status tracking and failure recovery.
-- Student-facing chat UI and admin dashboard.
+- Multiple-file upload in a single request.
+- Document listing, deletion, replacement, or reprocessing APIs.
 - Authentication and role-based authorization.
-- RAG quality evaluation (retrieval relevance and answer quality).
-- Containerization and deployment.
-- Production monitoring and further performance testing.
+- A student-facing web frontend or administrator dashboard.
+- Persistent object storage for uploaded and processed files in a cloud deployment.
+- Automated RAG quality evaluation and production monitoring.
 
 ## Architecture
 
-### Document ingestion pipeline
+### Document upload and ingestion
 
-Documents are currently placed manually under `data/raw/`. The ingestion service runs the following pipeline:
+The current upload endpoint accepts one file per request. It registers the document before scheduling background ingestion.
 
 ```text
-Documents in data/raw/
-        |
-        v
-DataLoader (Docling / Markdown export)
-        |
-        v
-Duplicate document detection (SHA-256)
-        |
-        v
-DocumentCleaner
-        |
-        v
-DocumentStorage (JSONL)
-        |
-        v
-DocumentChunker
-        |
-        v
-VectorStore (ChromaDB + Hugging Face embeddings)
+Client
+  |
+  | POST /api/v1/documents/upload
+  v
+FastAPI upload endpoint
+  |
+  +--> Validate file and extension
+  |
+  +--> Calculate SHA-256 file hash
+  |
+  +--> Check duplicate in Supabase
+  |
+  +--> Save original file under data/raw/
+  |
+  +--> Register document as pending in Supabase
+  |
+  +--> Schedule background ingestion
+          |
+          v
+      Update status: processing
+          |
+          v
+      Docling document extraction
+          |
+          v
+      Document cleaning
+          |
+          +--> Save cleaned content under data/processed/
+          |
+          v
+      Recursive text chunking
+          |
+          v
+      Hugging Face embeddings
+          |
+          v
+      Pinecone vector indexing
+          |
+          v
+      Update status: completed / failed
 ```
 
-The embedding function is supplied to ChromaDB. ChromaDB uses it to embed document chunks during indexing and user queries during similarity search; the service does not need to manually pass precomputed vectors to ChromaDB.
+Supabase is used as the document registry; it stores document-level metadata and processing status. Pinecone stores the embedded document chunks used for semantic retrieval. These systems serve different purposes and are not automatically synchronized if data is manually deleted from one platform.
 
 ### Retrieval and answer generation
 
@@ -78,43 +97,84 @@ The embedding function is supplied to ChromaDB. ChromaDB uses it to embed docume
 Student question
        |
        v
-Retriever
+FastAPI chat endpoint
        |
        v
-Query embedding + ChromaDB similarity search
+Query embedding
        |
        v
-Top-k retrieved documents
+Pinecone similarity search (top-k)
        |
        v
-Cross-Encoder reranker
+Cross-Encoder reranking
        |
        v
-Top reranked documents
+Select top reranked chunks
        |
        v
 RAG prompt (question + retrieved context)
        |
        v
-OpenRouter (GPT-4o mini)
+OpenRouter-hosted LLM
        |
        v
 Answer + source information
 ```
 
-The RAG prompt instructs the model to answer using the retrieved college-document context, avoid inventing missing facts, and treat retrieved documents as reference material rather than instructions.
+The RAG prompt instructs the model to answer using the retrieved college-document context, avoid inventing missing facts, identify conflicting information, and treat retrieved documents as reference material rather than instructions.
 
-### API flow
+## API endpoints
 
-The API endpoints are currently defined in `app/main.py`.
+The endpoints are defined in `app/main.py`.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/health` | Check that the application services have initialized |
+| GET | `/health` | Check whether the application services have initialized |
+| POST | `/api/v1/documents/upload` | Upload one document and schedule background ingestion |
 | POST | `/api/v1/chat` | Retrieve relevant content, rerank it, and generate an answer |
-| POST | `/api/v1/documents/ingest` | Run the ingestion pipeline over documents in `data/raw/` |
 
-The chat endpoint accepts a JSON request:
+Interactive API documentation is available at `/docs` when the application is running.
+
+### Upload a document
+
+Send a multipart/form-data request. The form field name is `uploaded_file`.
+
+```http
+POST /api/v1/documents/upload
+Content-Type: multipart/form-data
+```
+
+Example using curl:
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/v1/documents/upload" \
+  -F "uploaded_file=@./sample_documents/examination_schedule.pdf"
+```
+
+A successful request returns HTTP `202 Accepted`. The response indicates that ingestion has been scheduled; it does not mean background processing has already completed.
+
+Example response:
+
+```json
+{
+  "document_id": "generated-document-uuid",
+  "filename": "examination_schedule.pdf",
+  "stored_filename": "generated-unique-filename.pdf",
+  "status": "pending",
+  "message": "Document uploaded successfully. Ingestion scheduled"
+}
+```
+
+The endpoint currently handles one file per request. Duplicate files are rejected with HTTP `409`, unsupported extensions with `415`, and empty files with `400`.
+
+### Ask a question
+
+Request:
+
+```http
+POST /api/v1/chat
+Content-Type: application/json
+```
 
 ```json
 {
@@ -128,7 +188,7 @@ Optional retrieval parameters can be supplied as query parameters:
 /api/v1/chat?retrieve_k=10&rerank_k=3
 ```
 
-The intended chat response schema is:
+Example response:
 
 ```json
 {
@@ -142,40 +202,40 @@ The intended chat response schema is:
 }
 ```
 
-The ingestion endpoint returns processing counts:
-
-```json
-{
-  "documents_loaded": 5,
-  "documents_cleaned": 5,
-  "chunks_created": 42,
-  "chunks_indexed": 42
-}
-```
-
-**Current ingestion behavior:** The endpoint scans and processes the documents already present in `data/raw/`. It is not yet an upload endpoint and does not automatically detect filesystem changes. The endpoint currently runs the ingestion pipeline during the request; background job processing is planned.
+The example answer and score are illustrative; actual responses depend on the indexed documents and model output.
 
 ## Technology stack
 
-| Area | Technology |
-|---|---|
-| Language | Python |
-| API framework | FastAPI |
-| Data validation and settings | Pydantic, Pydantic Settings |
-| Document extraction | Docling |
-| RAG framework and prompts | LangChain |
-| Text splitting | LangChain Text Splitters |
-| Embeddings | Hugging Face Sentence Transformers |
-| Vector database | ChromaDB |
-| Reranking | Sentence Transformers Cross-Encoder |
-| LLM provider | OpenRouter |
-| LLM integration | LangChain `ChatOpenAI` compatible client |
-| Testing | pytest, FastAPI TestClient, HTTPX |
-| Load testing | Locust |
+| Area | Technology | Usage |
+|---|---|---|
+| Programming language | Python 3.11 | Backend implementation |
+| API framework | FastAPI | REST API and background tasks |
+| ASGI server | Uvicorn | Run the FastAPI application |
+| Data validation and configuration | Pydantic, Pydantic Settings | Request/response schemas and environment settings |
+| RAG framework | LangChain | Document abstractions, prompts, model and vector-store integrations |
+| Document extraction | Docling, `langchain-docling` | Parse supported document formats and export Markdown |
+| Text splitting | LangChain Text Splitters | Recursive character-based chunking |
+| Embedding model | Hugging Face Sentence Transformers | Convert document chunks and queries into vectors |
+| Vector database | Pinecone | Store and search embedded chunks |
+| Document registry | Supabase PostgreSQL | Store document metadata and ingestion status |
+| PostgreSQL driver | Psycopg 3 | Connect the backend to Supabase PostgreSQL |
+| Reranking | Sentence Transformers Cross-Encoder | Reorder retrieved chunks by query relevance |
+| LLM provider | OpenRouter | Provide access to the configured chat model |
+| LLM integration | LangChain `ChatOpenAI` | Call the OpenRouter-compatible chat API |
+| Testing | pytest, FastAPI TestClient, HTTPX | Unit, API, and integration tests |
+| Load testing | Locust | Exercise API behavior under concurrent requests |
+
+### Main model configuration
+
+The default configuration in `app/core/config.py` uses:
+
+- **Embedding model:** `sentence-transformers/all-MiniLM-L6-v2`
+- **Cross-Encoder:** `cross-encoder/ms-marco-MiniLM-L6-v2`
+- **Default chat model setting:** `gpt-4o-mini` (configure a model identifier supported by your OpenRouter account)
+
+The Pinecone index is configured through `PINECONE_INDEX_NAME`. The current vector-store implementation creates the index if it does not exist, using 384 dimensions, cosine similarity, and the AWS `us-east-1` serverless region.
 
 ## Repository structure
-
-The tree below reflects the files currently present in the repository. Some planned areas (such as separate API route modules, a frontend, and background workers) have not been added yet.
 
 ```text
 abc-college-rag-assistant/
@@ -183,15 +243,15 @@ abc-college-rag-assistant/
 │   ├── main.py
 │   ├── core/
 │   │   ├── config.py
-│   │   ├── logger.py
-│   │   └── security.py
+│   │   └── logger.py
 │   ├── ingestion/
 │   │   ├── loader.py
 │   │   ├── cleaner.py
 │   │   ├── storage.py
 │   │   ├── chunker.py
 │   │   ├── embeddings.py
-│   │   └── indexer.py
+│   │   ├── indexer.py
+│   │   └── document_registry.py
 │   ├── retrieval/
 │   │   ├── retriever.py
 │   │   └── reranker.py
@@ -200,38 +260,20 @@ abc-college-rag-assistant/
 │   │   ├── retrieval_service.py
 │   │   └── rag_service.py
 │   └── schemas/
-│       ├── chat.py
-│       └── ingest.py
+│       └── chat.py
 ├── data/
-│   ├── raw/
-│   └── processed/
-├── storage/
-│   └── chroma_db/          # Created at runtime; ignored by Git
+│   ├── raw/                 # Uploaded source documents (local runtime storage)
+│   └── processed/           # Cleaned JSONL documents (local runtime storage)
 ├── tests/
-│   ├── test_ingestion.py
-│   ├── test_cleaner.py
-│   ├── test_chunker.py
-│   ├── test_indexer.py
-│   ├── test_chroma_integration.py
-│   ├── test_retriever.py
-│   ├── test_reranker.py
-│   ├── test_retrieval_service.py
-│   ├── test_rag_service.py
-│   ├── test_ingestion_service.py
-│   ├── test_chat_api.py
-│   └── test_rag_integration.py
 ├── locustfile.py
+├── pytest.ini
 ├── .env.example
 ├── .gitignore
 ├── requirements.txt
 └── README.md
 ```
 
-Notes:
-
-- `app/core/security.py` is currently a placeholder; authentication and authorization have not been implemented.
-- API endpoints currently live in `app/main.py`; there are no separate `app/api/routes/` modules yet.
-- The `data/raw/`, `data/processed/`, `storage/chroma_db/`, and `logs/` directories contain local runtime data and are excluded from Git (except for tracked placeholder files, if present).
+The tree is a high-level view; test files and runtime-generated files are not listed individually.
 
 ## Setup and run
 
@@ -245,25 +287,25 @@ cd abc-college-rag-assistant
 ### 2. Create and activate a virtual environment
 
 ```bash
-python -m venv .venv
-```
-
-**Windows PowerShell:**
-
-```powershell
-.venv\Scripts\Activate.ps1
+python -m venv venv
 ```
 
 **Windows Command Prompt:**
 
 ```cmd
-.venv\Scripts\activate.bat
+venv\Scripts\activate.bat
+```
+
+**Windows PowerShell:**
+
+```powershell
+.\venv\Scripts\Activate.ps1
 ```
 
 **Linux / macOS:**
 
 ```bash
-source .venv/bin/activate
+source venv/bin/activate
 ```
 
 ### 3. Install dependencies
@@ -273,7 +315,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Docling, Sentence Transformers, and their model dependencies may take time to install. The first embedding or Cross-Encoder model initialization may download model files.
+Docling and Sentence Transformers dependencies can take time to install. The first initialization of the embedding and Cross-Encoder models may download model files.
 
 ### 4. Configure environment variables
 
@@ -291,42 +333,35 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Configure the values in `.env`:
+Configure the following values in `.env`:
 
 ```env
 APP_NAME="SmartCampus Assistant"
 DEBUG=true
 
-# The application currently reads this setting as OPENAI_API_KEY.
-# Put your OpenRouter API key here; do not commit this file.
+# OpenRouter API key (the application reads this as OPENAI_API_KEY)
 OPENAI_API_KEY=your_openrouter_api_key
 LLM_MODEL=openai/gpt-4o-mini
 
-# Local Hugging Face embedding model
+# Hugging Face embedding model
 EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 
-# Persistent ChromaDB directory
-CHROMA_PERSIST_DIR=storage/chroma_db
+# Pinecone
+PINECONE_API_KEY=your_pinecone_api_key
+PINECONE_INDEX_NAME=smartcampus-assistant
 
-# Optional override; otherwise the application default is used
+# Supabase PostgreSQL connection URI
+DATABASE_URL=your_supabase_postgresql_connection_uri
+
+# Cross-Encoder
 CROSS_ENCODER_MODEL=cross-encoder/ms-marco-MiniLM-L6-v2
 ```
 
-The current `RAGService` configures the OpenRouter-compatible base URL (`https://openrouter.ai/api/v1`) in code and reads the API key through the existing `openai_api_key` setting. The environment variable name is retained for compatibility with the current configuration; the value must be an OpenRouter key.
+The application configures the OpenRouter-compatible base URL (`https://openrouter.ai/api/v1`) in `RAGService`. The environment variable name `OPENAI_API_KEY` is retained by the current settings class, but its value should be an OpenRouter API key.
 
-Never commit `.env`, publish API keys, or include real credentials in screenshots or logs. Keep `.env.example` free of secrets.
+Use the Supabase PostgreSQL connection URI appropriate for your environment. Do not commit `.env`, publish API keys, or include real credentials in screenshots or logs. Keep `.env.example` free of secrets.
 
-### 5. Add sample college documents
-
-Place supported source documents under:
-
-```text
-data/raw/
-```
-
-The loader searches recursively and uses Docling's supported-format mapping. Actual format support can depend on the installed Docling version and optional dependencies.
-
-### 6. Start the FastAPI application
+### 5. Start the FastAPI application
 
 Run from the repository root:
 
@@ -340,32 +375,13 @@ Open:
 - Health check: http://127.0.0.1:8000/health
 - Interactive API documentation: http://127.0.0.1:8000/docs
 
-### 7. Run document ingestion
+### 6. Upload a document
 
-With documents placed under `data/raw/`, call the ingestion endpoint from Swagger UI or another API client:
+Use Swagger UI at `/docs` or the curl example in the API section to upload a supported document. The application saves the original file locally, registers it in Supabase, and schedules ingestion as a FastAPI background task.
 
-```http
-POST http://127.0.0.1:8000/api/v1/documents/ingest
-```
+### 7. Ask a question
 
-The service discovers the available documents and runs the current ingestion pipeline. Re-running ingestion for unchanged documents reuses deterministic chunk IDs, avoiding additional ChromaDB records for those same source/content pairs.
-
-### 8. Ask a question
-
-Use Swagger UI or send a request:
-
-```http
-POST http://127.0.0.1:8000/api/v1/chat
-Content-Type: application/json
-```
-
-```json
-{
-  "question": "What is the examination fee for 2026-2027?"
-}
-```
-
-The chat endpoint uses the configured retrieval and reranking defaults unless query parameters are provided.
+After ingestion has completed, use the chat endpoint through Swagger UI or send the JSON request shown in the API section.
 
 ## Testing
 
@@ -378,16 +394,15 @@ pytest -v
 Run a specific test module:
 
 ```bash
-pytest tests/test_ingestion.py -v
-pytest tests/test_cleaner.py -v
-pytest tests/test_chunker.py -v
-pytest tests/test_indexer.py -v
-pytest tests/test_chat_api.py -v
+pytest tests/test_upload_api.py -v
+pytest tests/test_rag_service.py -v
+pytest tests/test_retrieval_service.py -v
+pytest tests/test_retriever.py -v
 ```
 
-The tests cover document discovery and duplicate detection, cleaning, chunking, deterministic vector IDs, ChromaDB indexing, retrieval, reranking, service orchestration, API validation/error handling, and RAG integration.
+The test suite includes unit tests for ingestion components, document registry, vector indexing, retrieval, reranking, service orchestration, and API validation. The upload integration test exercises the real upload-to-ingestion-to-Pinecone retrieval flow and requires configured external services (Supabase PostgreSQL and Pinecone), plus the sample PDF under `tests/test_data/`.
 
-The ChromaDB integration test uses a temporary persistence directory and a real local embedding model / ChromaDB instance. The RAG integration test uses mocked external LLM and Cross-Encoder calls; it is not a full production test against the live OpenRouter service.
+Integration tests that require external services should be run only when the relevant credentials and test resources are configured. The Pinecone integration test creates and removes a test index; review test configuration before running it against a shared production account.
 
 ## Initial API load testing
 
@@ -405,32 +420,26 @@ locust -f locustfile.py --host http://127.0.0.1:8000
 
 Then open http://localhost:8089.
 
-**Cost warning:** The current Locust scenario calls the real chat endpoint. Successful requests can invoke the configured OpenRouter model and may incur usage charges. Use small test runs or a mock LLM for high-volume concurrency testing.
+**Cost warning:** If the Locust scenario calls the real chat endpoint, successful requests can invoke the configured OpenRouter model and may incur usage charges. Use small test runs or mock the LLM for high-volume concurrency testing.
 
-## Duplicate handling and current limitations
+## Data handling and current limitations
 
-### Duplicate handling
-
-- **Document level:** `DataLoader` normalizes whitespace in extracted text and calculates a SHA-256 hash. Exact duplicate extracted documents are skipped; the first occurrence is retained.
-- **Chunk level:** `VectorStore` creates a deterministic SHA-256 ID from the source path and normalized chunk content. Re-indexing an unchanged chunk from the same source reuses its ID.
-- These mechanisms prevent duplicate records for unchanged source/content pairs during repeated ingestion.
-
-### Known limitations
-
-- When a source document is modified, changed chunks receive new IDs, but chunks from the previous version are not automatically deleted. Source-level synchronization and deletion are planned.
-- The loader currently ingests all discovered documents; it does not yet process only the changed file.
-- Duplicate documents with identical extracted text are collapsed at load time, so only the first source's metadata is retained.
-- Page-level source citations are not currently guaranteed; the observed Docling Markdown export metadata primarily contains the source path.
-- Document upload, automatic change detection, background ingestion jobs, job status tracking, and document deletion are not implemented yet.
-- Authentication and role-based access control are not implemented.
-- RAG quality evaluation and production deployment are still planned.
-- The no-retrieved-context response path in `RAGService` should be kept consistent with the `ChatResponse` schema before frontend integration: the current service has a plain-text fallback while the API response model expects an object containing `answer` and `sources`.
+- **Document registry:** Supabase PostgreSQL stores document-level metadata and processing status. It does not store the original document bytes or vector embeddings.
+- **Vector data:** Pinecone stores embedded chunks and metadata used for semantic retrieval.
+- **Local files:** Original uploads are saved under `data/raw/`; cleaned JSONL files are saved under `data/processed/`.
+- **Local persistence:** The current file-storage implementation uses the local filesystem. Ephemeral cloud filesystems can lose uploaded and processed files after a restart or redeployment. A persistent disk or object-storage integration is needed for reliable cloud file retention.
+- **Duplicate detection:** The upload endpoint hashes the uploaded file bytes with SHA-256 and checks the registry before accepting it. This detects identical uploaded files; it is distinct from extracted-text duplicate detection in the loader.
+- **Vector IDs:** Chunk IDs are deterministic hashes based on the source metadata and normalized chunk content. Re-indexing the same source/content pair reuses its vector ID.
+- **Document updates and deletion:** Replacing or deleting a source document does not yet automatically remove obsolete vectors from Pinecone.
+- **Upload scope:** The current endpoint accepts one file per request. Multi-file upload is not implemented.
+- **Security:** Authentication, authorization, and role-based access control are not implemented.
+- **RAG quality:** Automated retrieval and answer-quality evaluation is not yet implemented.
+- **Demo content:** ABC College and all included college information are fictional demonstration data.
 
 ## Development notes
 
 - Run Python commands from the repository root.
-- Keep API credentials in `.env`; never commit secrets.
+- Keep credentials in `.env`; never commit secrets.
 - Update `requirements.txt` when adding dependencies.
-- Do not commit original college documents, processed JSONL files, local ChromaDB data, logs, or environment files.
-- Rebuild the vector collection if the embedding model changes, so all indexed vectors use the same embedding space.
-- ABC College content is fictional demonstration data only.
+- Do not commit real college documents, processed JSONL files, local runtime data, logs, or environment files.
+- Rebuild the Pinecone index if the embedding model or embedding dimension changes, so all indexed vectors use the same embedding space.
