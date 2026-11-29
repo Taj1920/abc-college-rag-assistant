@@ -7,7 +7,7 @@ SmartCampus Assistant is a Retrieval-Augmented Generation (RAG) application for 
 **Backend & API**  
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
-![Uvicorn](https://img.shields.io/badge/Uvicorn-4051B5?style=for-the-badge&logo= gunicorn&logoColor=white)
+![Uvicorn](https://img.shields.io/badge/Uvicorn-4051B5?style=for-the-badge)
 
 **RAG & AI**  
 ![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white)
@@ -64,84 +64,12 @@ The backend currently supports single-document upload with background ingestion,
 
 ## Architecture
 
-### Document upload and ingestion
 
-The current upload endpoint accepts one file per request. It registers the document before scheduling background ingestion.
+![SmartCampus Assistant System Architecture](docs/images/smartcampus-architecture.png)
 
-```text
-Client
-  |
-  | POST /api/v1/documents/upload
-  v
-FastAPI upload endpoint
-  |
-  +--> Validate file and extension
-  |
-  +--> Calculate SHA-256 file hash
-  |
-  +--> Check duplicate in Supabase
-  |
-  +--> Save original file under data/raw/
-  |
-  +--> Register document as pending in Supabase
-  |
-  +--> Schedule background ingestion
-          |
-          v
-      Update status: processing
-          |
-          v
-      Docling document extraction
-          |
-          v
-      Document cleaning
-          |
-          +--> Save cleaned content under data/processed/
-          |
-          v
-      Recursive text chunking
-          |
-          v
-      Hugging Face embeddings
-          |
-          v
-      Pinecone vector indexing
-          |
-          v
-      Update status: completed / failed
-```
 
 Supabase is used as the document registry; it stores document-level metadata and processing status. Pinecone stores the embedded document chunks used for semantic retrieval. These systems serve different purposes and are not automatically synchronized if data is manually deleted from one platform.
 
-### Retrieval and answer generation
-
-```text
-Student question
-       |
-       v
-FastAPI chat endpoint
-       |
-       v
-Query embedding
-       |
-       v
-Pinecone similarity search (top-k)
-       |
-       v
-Cross-Encoder reranking
-       |
-       v
-Select top reranked chunks
-       |
-       v
-RAG prompt (question + retrieved context)
-       |
-       v
-OpenRouter-hosted LLM
-       |
-       v
-Answer + source information
-```
 
 The RAG prompt instructs the model to answer using the retrieved college-document context, avoid inventing missing facts, identify conflicting information, and treat retrieved documents as reference material rather than instructions.
 

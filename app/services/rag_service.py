@@ -112,9 +112,3 @@ class RAGService:
             logger.exception("Response generation failed!")
             raise
 
-if __name__=="__main__":
-    service = RAGService()
-    query = "what is the library fee?"
-    response = service.generate_response(query,settings.retriever_k,
-                                       settings.reranker_k)
-    print(response)
