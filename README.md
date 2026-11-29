@@ -2,6 +2,28 @@
 
 SmartCampus Assistant is a Retrieval-Augmented Generation (RAG) application for answering student questions using information from college documents. Administrators can upload a document through the API; the backend extracts and processes its content, indexes chunks in Pinecone, and records document-processing metadata in Supabase. Students can then ask questions and receive answers grounded in the retrieved context.
 
+## 🛠️ Tech Stack
+
+**Backend & API**  
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![Uvicorn](https://img.shields.io/badge/Uvicorn-4051B5?style=for-the-badge&logo= gunicorn&logoColor=white)
+
+**RAG & AI**  
+![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=for-the-badge&logo=langchain&logoColor=white)
+![Hugging Face](https://img.shields.io/badge/Hugging%20Face-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black)
+![Docling](https://img.shields.io/badge/Docling-5A45FF?style=for-the-badge)
+![OpenRouter](https://img.shields.io/badge/OpenRouter-6467F2?style=for-the-badge)
+
+**Databases & Storage**  
+![Pinecone](https://img.shields.io/badge/Pinecone-000000?style=for-the-badge&logo=pinecone&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+
+**Testing & Performance**  
+![Pytest](https://img.shields.io/badge/pytest-0A9EDC?style=for-the-badge&logo=pytest&logoColor=white)
+![Locust](https://img.shields.io/badge/Locust-00A98F?style=for-the-badge)
+
 > **Demo-data notice:** ABC College and all college information used in this project are fictional sample data. They must not be treated as official information about a real institution.
 
 ## Project status
