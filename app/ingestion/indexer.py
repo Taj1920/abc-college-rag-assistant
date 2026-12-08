@@ -2,6 +2,7 @@ import hashlib
 from app.core.config import settings
 from pinecone import Pinecone,ServerlessSpec
 from langchain_pinecone import PineconeVectorStore
+from pinecone_text.sparse import BM25Encoder
 from pathlib import Path
 from app.core.logger import get_logger
 from langchain_core.documents import Document
@@ -19,12 +20,16 @@ class VectorStore:
             if not pc.has_index(settings.pinecone_index_name):
                 pc.create_index(
                     name=settings.pinecone_index_name,
-                    metric="cosine",
+                    metric="dotproduct",
                     dimension=384,
                     spec = ServerlessSpec(cloud="aws",region="us-east-1")
                 )
 
             index = pc.Index(settings.pinecone_index_name)
+
+            self.index = index
+
+            self.embedding_model = embedding
 
             self.pinecone_store = PineconeVectorStore(
                 index=index,
@@ -35,6 +40,8 @@ class VectorStore:
         except Exception:
             logger.exception("Vector store initialization failed!")
             raise
+    
+    
     @staticmethod
     def generate_document_id(document:Document) ->str:
         source = str(document.metadata.get("source","unknown"))
@@ -45,6 +52,7 @@ class VectorStore:
         ).hexdigest()
     
     def add_documents(self,documents:list[Document],
+                      sparse_encoder: BM25Encoder,
                       namespace:str | None=None)-> list[str]:
         if not documents:
             logger.warning("No documents provided for indexing.")
@@ -52,6 +60,7 @@ class VectorStore:
         try:
             logger.info(f"Adding {len(documents)} documents to vector store")
 
+            #remove duplicate documents
             unique_documents = {}
             for document in documents:
                 doc_id = self.generate_document_id(document)
@@ -59,20 +68,58 @@ class VectorStore:
 
             ids = list(unique_documents.keys())
             docs = list(unique_documents.values())
-            add_kwargs = {
-                "documents": docs,
-                "ids": ids
-            }
+
+
+            #Extract document content
+            texts = [doc.page_content for doc in docs]
+
+            #generate dense embeddings
+            dense_vectors = self.embedding_model.embed_documents(texts)
+
+            #generate bm25 sparse vectors
+            sparse_vectors = [sparse_encoder.encode_documents(text) for text in texts]
+
+            #prepare pinecone vectors
+            vectors = []
+
+            for doc_id,document,dense,sparse in zip(
+                ids,docs,dense_vectors,sparse_vectors
+                ):
+                metadata = {
+                    **document.metadata,
+                    "text":document.page_content
+                }
+
+                vectors.append({
+                    "id":doc_id,
+                    "values":dense,
+                    "sparse_values":sparse,
+                    "metadata":metadata
+                })
+
+            # upsert vectors in batches
+            batch_size = 100
+            upsert_kwargs = {}
 
             if namespace:
-                add_kwargs["namespace"] = namespace
+                upsert_kwargs["namespace"] = namespace
 
-            stored_ids = self.pinecone_store.add_documents(**add_kwargs)
+            for i in range(0,len(vectors),batch_size):
+                batch = vectors[i : i+batch_size]
+                self.index.upsert(
+                    vectors=batch,
+                    **upsert_kwargs
+                )
+                logger.info(
+                f"Upserted batch: {i + len(batch)}/{len(vectors)}"
+                )
+            
 
-            logger.info(f"successfully added {len(stored_ids)} documents to vector store")
-            return stored_ids
+            logger.info(f"successfully added {len(vectors)} documents to vector store")
+            return ids
+        
         except Exception:
-            logger.exception("Failed to index documents")
+            logger.exception("Failed to index hybrid documents")
             raise
 
 if __name__=="__main__":

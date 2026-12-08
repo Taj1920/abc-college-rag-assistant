@@ -7,6 +7,7 @@ from app.ingestion.storage import DocumentStorage
 from app.ingestion.chunker import DocumentChunker
 from app.ingestion.embeddings import TextEmbedder
 from app.ingestion.indexer import VectorStore
+from app.ingestion.sparse_encoder import SparseEncoder
 from app.ingestion.document_registry import DocumentRegistry
 from app.core.logger import get_logger
 
@@ -26,6 +27,13 @@ class IngestionService:
             self.vector_store = VectorStore(
                 embedding=self.embedder.embedding_model
             )
+            self.sparse_encoder = SparseEncoder()
+            if self.sparse_encoder.is_fitted():
+                self.bm25_encoder = self.sparse_encoder.load()
+            else:
+                logger.warning(
+                    "BM25 encoder not found. Initial indexing is required."
+                )
 
             logger.info("Ingestion service initialized successfully!")
         except Exception:
@@ -37,6 +45,7 @@ class IngestionService:
         try:
             logger.info(f"Starting ingestion for document: {document_id}")
 
+            
             #update status to processing
             self.registry.update_document_status(document_id=document_id,
                                                  status="processing")
@@ -68,9 +77,17 @@ class IngestionService:
 
             if not chunks:
                 raise ValueError("No chunks created from uploaded documents")
-
-            #index chunks into vector db
-            indexed_ids = self.vector_store.add_documents(chunks)
+            
+            #check for trained bm25-encoder
+            if self.bm25_encoder is None:
+                raise RuntimeError(
+                    "BM25 encoder is not initialized. "
+                    "Run initial indexing first."
+                )
+            
+            #ingest chunks(sparse and dense) into vector db
+            indexed_ids = self.vector_store.add_documents(documents = chunks,
+                                                          sparse_encoder=self.bm25_encoder)
 
             #update doc-registry after successfull ingestion
             processed_at = datetime.now(timezone.utc)
