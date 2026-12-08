@@ -3,9 +3,11 @@ import asyncio
 import shutil
 import uuid
 import hashlib
+import os
 from pathlib import Path
 from datetime import datetime,timezone
 from fastapi import FastAPI,HTTPException,Query,Request,Depends,UploadFile,File,BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.schemas.chat import ChatRequest,ChatResponse
 from app.services.rag_service import RAGService
@@ -59,6 +61,21 @@ app = FastAPI(title=settings.app_name,
               description="An AI-powered college assistant",
               lifespan=lifespan
               )
+
+# Allow the separately hosted React frontend to call this API.
+# Configure CORS_ORIGINS as a comma-separated list in production.
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 #---initialize RAG service----
 def get_rag_service(request: Request) -> RAGService:
