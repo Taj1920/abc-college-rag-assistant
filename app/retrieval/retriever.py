@@ -12,9 +12,10 @@ class Retriever:
     def __init__(self):
         try:
             embedder = TextEmbedder()
-            self.pinecone_store = VectorStore(embedder.embedding_model).pinecone_store
-            self.embedding_model = VectorStore(embedder.embedding_model).embedding_model
-            self.index =  VectorStore(embedder.embedding_model).index
+            self.vector_store = VectorStore(embedder.embedding_model)
+            self.pinecone_store = self.vector_store.pinecone_store
+            self.embedding_model = self.vector_store.embedding_model
+            self.index =  self.vector_store.index
             logger.info(f"Retriever initialized successfully!")
         except Exception:
             logger.exception(f"Failed to initialize retriever")
