@@ -2,13 +2,14 @@ from app.core.logger import get_logger
 from app.retrieval.retriever import Retriever
 from app.retrieval.reranker import Reranker
 from langchain_core.documents import Document
-
+from app.ingestion.sparse_encoder import SparseEncoder
 #logger
 logger = get_logger(__name__)
 
 class RetrievalService:
     def __init__(self):
         try:
+            self.sparse_encoder = SparseEncoder().load()
             self.retriever = Retriever()
             self.reranker = Reranker()
             logger.info("Retrieval Service initialized successfully!")
@@ -30,8 +31,15 @@ class RetrievalService:
         try:
             logger.info("Starting Retrieval Pipeline")
 
-            retrieved_docs = self.retriever.retrieve(users_query,
-                                                     k=retrieve_k)
+            #semantic search
+            # retrieved_docs = self.retriever.retrieve(users_query,
+            #                                          k=retrieve_k)
+
+            #hybrid search
+            retrieved_docs = self.retriever.hybrid_search(query=users_query,
+                                                          sparse_encoder=self.sparse_encoder,
+                                                          k=retrieve_k)
+            
             if not retrieved_docs:
                 logger.warning("No relevant documents retrieved")
                 return []
